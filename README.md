@@ -1,1 +1,38 @@
-# EECS-683-Project-2---IC-Counterfeit-with-AI
+# EECS 683 Final Project: Image-Based Counterfeit IC Detection Using AI
+
+Objective: The goal of this project is to develop an automated image-analysis system to distinguish authentic integrated circuits (ICs) from counterfeit ICs using a provided image dataset. Students will investigate the effectiveness of AI-based detection techniques, explore methods to improve their performance, and evaluate their robustness and limitations.
+
+## Requirements
+
+Install the dependencies:
+```bash
+pip install -r requirements.txt
+```
+
+## Training a model
+
+A dataset with authentic and counterfeit ICs separated into their respective folders are used to train the model.
+```bash
+dataset/
+├──Authentic/
+└──Counterfeit/
+```
+
+To train the model:
+```bash
+python IC.py
+```
+
+## Final testing
+
+A hidden test dataset is used to evaluate the model's effectiveness without bias.
+
+Place unseen images in:
+```bash
+final_test_images/
+```
+
+Then run the prediction file:
+```bash
+python predict.py
+```

@@ -22,7 +22,7 @@ NUM_EPOCHS = 10
 CLASS_NAMES = ['Authentic', 'Counterfeit']
 MODEL_PATH = MODEL_DIR / 'combined_model.keras'
 
-def evaluate_dataset(network, dataset):
+def evaluate_dataset(network, dataset, include_report=False):
     true_labels = []
     predicted_labels = []
 
@@ -40,7 +40,9 @@ def evaluate_dataset(network, dataset):
 
     matrix = confusion_matrix(true_labels, predicted_labels, labels=[0, 1])
 
-    report = classification_report(true_labels, predicted_labels, labels=[0, 1], target_names=CLASS_NAMES, zero_division=0)
+    report = None
+    if include_report:
+        report = classification_report(true_labels, predicted_labels, labels=[0, 1], target_names=CLASS_NAMES, zero_division=0)
 
     return metrics, matrix, report
 
@@ -116,12 +118,13 @@ def apply_blur(dataset, size, sigma):
     return dataset.map(blur_batch, num_parallel_calls=tf.data.AUTOTUNE)
 
 def main():
-    RESULTS_DIR.mkdir(exist_ok=True)
-    MODEL_DIR.mkdir(exist_ok=True)
+    RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
 
     # Set specific seed for reproducible initialization
     tf.keras.utils.set_random_seed(SEED)
 
+    ## TASK 1
     # Load dataset
     if not BASE_DIR.is_dir():
         raise FileNotFoundError(f'Dataset directory not found: {BASE_DIR}')
@@ -167,7 +170,7 @@ def main():
     )
 
     # Evaluate baseline
-    metrics, matrix, report = evaluate_dataset(model, val_dataset)
+    metrics, matrix, report = evaluate_dataset(model, val_dataset, include_report=True)
 
     print('\nValidation Model Evaluation')
     print(f"Accuracy: {metrics['Accuracy']:.4f}")
@@ -191,7 +194,7 @@ def main():
     ax.legend()
 
     fig.tight_layout()
-    fig.savefig(RESULTS_DIR / 'task1_training_history.png', dpi=300)
+    fig.savefig(RESULTS_DIR / 'task1_training_history.png', dpi=300, bbox_inches='tight')
     plt.show()
     plt.close(fig)
 
@@ -326,7 +329,7 @@ def main():
     ax.tick_params(axis='x', rotation=0)
     ax.legend(loc='lower right')
     fig.tight_layout()
-    fig.savefig(RESULTS_DIR / 'task3_robustness_comparison.png', dpi=300)
+    fig.savefig(RESULTS_DIR / 'task3_robustness_comparison.png', dpi=300, bbox_inches='tight')
     plt.show()
     plt.close(fig)
 
