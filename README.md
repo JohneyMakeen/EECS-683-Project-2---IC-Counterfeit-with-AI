@@ -36,3 +36,6 @@ Then run the prediction file:
 ```bash
 python predict.py
 ```
+## Classification results
+
+`final_predictions.csv` (in this folder) lists each image identifier with its predicted label (0 = authentic, 1 = counterfeit). It was produced by training the model with `python IC.py`, copying the 22 validation images (seed 42 split) into `final_test_images/`, and running `python predict.py`. Because no separate test set was provided, the validation images were used as unseen images; the model never trains on them. Results vary slightly between training runs.
