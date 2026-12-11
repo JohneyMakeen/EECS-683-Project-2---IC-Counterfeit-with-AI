@@ -4,6 +4,7 @@ import tensorflow as tf
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
+import shutil
 
 from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, confusion_matrix, classification_report
 
@@ -22,14 +23,16 @@ NUM_EPOCHS = 10
 CLASS_NAMES = ['Authentic', 'Counterfeit']
 MODEL_PATH = MODEL_DIR / 'combined_model.keras'
 
-def evaluate_dataset(network, dataset, include_report=False):
+def evaluate_dataset(network, dataset, include_report=False, image_paths=None):
     true_labels = []
     predicted_labels = []
+    all_probabilities = []
 
     for images, labels in dataset:
         probabilities = network(images, training=False).numpy()
         true_labels.extend(np.argmax(labels.numpy(), axis=1))
         predicted_labels.extend(np.argmax(probabilities, axis=1))
+        all_probabilities.extend(probabilities.tolist())
 
     metrics = {
         'Accuracy': accuracy_score(true_labels, predicted_labels),
@@ -44,7 +47,45 @@ def evaluate_dataset(network, dataset, include_report=False):
     if include_report:
         report = classification_report(true_labels, predicted_labels, labels=[0, 1], target_names=CLASS_NAMES, zero_division=0)
 
-    return metrics, matrix, report
+    # Optional per-image prediction details
+    prediction_details = None
+    if image_paths is not None:
+        if len(image_paths) != len(true_labels):
+            raise ValueError("Number of image paths does not match number of evaluated images.")
+        
+        records = []
+        base_dir = BASE_DIR.resolve()
+
+        for path, actual, predicted, probabilities in zip(image_paths, true_labels, predicted_labels, all_probabilities):
+            image_path = Path(path).resolve()
+            identifier = image_path.relative_to(base_dir).as_posix()
+            expected_class = Path(identifier).parts[0]
+            if expected_class != CLASS_NAMES[actual]:
+                raise ValueError(f"Image/label mismatch for {identifier}: expected {expected_class}, received {CLASS_NAMES[actual]}")
+
+            # Determine classification result
+            if actual == 0 and predicted == 1:
+                error_type = 'False Positive'
+            elif actual == 1 and predicted == 0:
+                error_type = 'False Negative'
+            else:
+                error_type = 'Correct'
+
+            records.append({
+                'Image Identifier': identifier,
+                'Actual label': CLASS_NAMES[actual],
+                'Actual Label ID': actual,
+                'Predicted Label': CLASS_NAMES[predicted],
+                'Predicted Label ID': predicted,
+                'Prediction Probability': probabilities[predicted],
+                'Authentic Probability': probabilities[0],
+                'Counterfeit Probability': probabilities[1],
+                'Error Type': error_type
+            })
+
+        prediction_details = pd.DataFrame(records)
+
+    return metrics, matrix, report, prediction_details
 
 def build_model(use_augmentation=False, use_dropout=False):
     layers = [
@@ -117,6 +158,45 @@ def apply_blur(dataset, size, sigma):
 
     return dataset.map(blur_batch, num_parallel_calls=tf.data.AUTOTUNE)
 
+def save_failure_analysis(predictions, base_dir, output_dir):
+    base_dir = Path(base_dir)
+    output_dir = Path(output_dir)
+
+    if predictions is None:
+        raise ValueError("No prediction details were provided.")
+
+    failures = predictions[predictions['Error Type'] != 'Correct'].copy()
+    false_positive_dir = output_dir / 'false_positives'
+    false_negative_dir = output_dir / 'false_negatives'
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Remove previous failure images
+    for folder in (false_positive_dir, false_negative_dir):
+        if folder.exists():
+            shutil.rmtree(folder)
+
+    # Save prediction records
+    predictions.to_csv(output_dir / 'validation_predictions.csv', index=False)
+    failures.to_csv(output_dir / 'misclassified_images.csv', index=False)
+
+    # Copy incorrectly classified images
+    for _, failure in failures.iterrows():
+        identifier = Path(failure['Image Identifier'])
+        source = base_dir / identifier
+
+        if failure['Error Type'] == 'False Positive':
+            destination = false_positive_dir / identifier
+        else:
+            destination = false_negative_dir / identifier
+
+        if not source.is_file():
+            raise FileNotFoundError(f"Validation image not found: {source}")
+
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+
+    return predictions, failures
+
 def main():
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
@@ -129,22 +209,11 @@ def main():
     if not BASE_DIR.is_dir():
         raise FileNotFoundError(f'Dataset directory not found: {BASE_DIR}')
 
-    # Load 80% of the images for training
-    train_dataset = tf.keras.utils.image_dataset_from_directory(
+    # Load 80% of the images for training, 20% for validation
+    train_dataset, val_dataset = tf.keras.utils.image_dataset_from_directory(
         BASE_DIR,
         validation_split=0.2,
-        subset="training",
-        seed=SEED,
-        image_size=(IMG_HEIGHT, IMG_WIDTH),
-        batch_size=BATCH_SIZE,
-        label_mode="categorical",
-    )
-
-    # Load the remaining 20% of the images for validation
-    val_dataset = tf.keras.utils.image_dataset_from_directory(
-        BASE_DIR,
-        validation_split=0.2,
-        subset="validation",
+        subset="both",
         seed=SEED,
         image_size=(IMG_HEIGHT, IMG_WIDTH),
         batch_size=BATCH_SIZE,
@@ -170,7 +239,7 @@ def main():
     )
 
     # Evaluate baseline
-    metrics, matrix, report = evaluate_dataset(model, val_dataset, include_report=True)
+    metrics, matrix, report, _ = evaluate_dataset(model, val_dataset, include_report=True)
 
     print('\nValidation Model Evaluation')
     print(f"Accuracy: {metrics['Accuracy']:.4f}")
@@ -199,6 +268,7 @@ def main():
     plt.close(fig)
 
     ## TASK 2
+    combined_predictions = None
 
     # Keep the exact same training and validation images for every experiment
     # Caching also fixes batch order across runs
@@ -240,7 +310,11 @@ def main():
             verbose=2
         )
 
-        metrics, matrix, _ = evaluate_dataset(experiment_model, experiment_val)
+        if name == 'Combined':
+            metrics, matrix, _, combined_predictions = evaluate_dataset(
+                experiment_model, experiment_val, image_paths=val_dataset.file_paths)
+        else:
+            metrics, matrix, _, _ = evaluate_dataset(experiment_model, experiment_val)
 
         rows.append({'Experiment': name, **metrics})
         matrices[name] = matrix
@@ -292,6 +366,22 @@ def main():
     selected_model.save(MODEL_PATH)
     print(f'Saved model to: {MODEL_PATH}')
 
+    ## TASK 4:
+    if combined_predictions is None:
+        raise RuntimeError("Combined model predictions were not captured.")
+
+    task4_output_dir = RESULTS_DIR / 'task4'
+
+    task4_results, task4_failures = save_failure_analysis(combined_predictions, BASE_DIR, task4_output_dir)
+
+    # Print summary of results
+    print("\nTask 4: Failure Analysis")
+    print(f"Validation images evaluated: {len(task4_results)}")
+    print(f"Incorrect classifications: {len(task4_failures)}")
+    print("False Positives:", (task4_failures['Error Type'] == 'False Positive').sum())
+    print("False Negatives:", (task4_failures['Error Type'] == 'False Negative').sum())
+    print(f"Results saved to: {task4_output_dir}")
+
     ## TASK 3
     # Experimental conditions
     conditions = {
@@ -309,7 +399,7 @@ def main():
     for name, dataset in conditions.items():
         print(f'\n========== {name} ==========')
 
-        metrics, matrix, _ = evaluate_dataset(selected_model, dataset)
+        metrics, matrix, _, _ = evaluate_dataset(selected_model, dataset)
         task3_rows.append({'Condition': name, **metrics})
         task3_matrices[name] = matrix
 
