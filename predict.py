@@ -42,8 +42,11 @@ def predict_unseen_images(network, image_dir, output_csv):
         # Load and preprocess images
         for path in batch_paths:
             try:
-                img = tf.keras.utils.load_img(path, target_size=(img_height, img_width), color_mode='rgb', interpolation='bilinear')
-                image_array = tf.keras.utils.img_to_array(img)
+                # Load and resize exactly like training (image_dataset_from_directory).
+                # load_img smooths images when it shrinks them, which acts like a blur.
+                img = tf.image.decode_image(tf.io.read_file(str(path)), channels=3, expand_animations=False)
+                img = tf.image.resize(img, (img_height, img_width), method="bilinear")
+                image_array = img.numpy()
                 batch_images.append(image_array)
             except Exception as error:
                 raise RuntimeError(f'Failed to load image: {path}') from error
